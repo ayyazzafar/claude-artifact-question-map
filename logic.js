@@ -201,12 +201,81 @@ class Component extends DCLogic {
       db.doc('meta/legacy').onSnapshot(sn => { const d = sn.exists ? sn.data() : {}; this.legacy = new Set(Array.isArray(d && d.ids) ? d.ids : []); this.legacyLoaded = true; this.stamp(this.state.nodes); }, () => { this.legacyLoaded = true; }),
       coll('trees', 'treeDocs'), coll('workspaces', 'wsDocs'), coll('folders', 'folderDocs'), coll('maplinks', 'linkDocs')
     ];
+    // v2.83 (29 Nov): old comment cleanup. Claude saves old thread ids in meta/cleanup {ids:[...]}; each tap on the button deletes ONE named thread (comments only, never cards).
+    if(comments && comments.delete) this.unsubs.push(db.doc('meta/cleanup').onSnapshot(sn => this.cleanupSet(sn.exists ? sn.data() : null), () => {}));
     // v2.32: "seen" marks (the New glow) sync through the database, so a card seen on one computer stops glowing on the others (2 Nov).
     // Nodes wait for the first seen snapshot (max 2.5 s), so already-seen cards don't flash New on open.
     let nodesOn = false; const startNodes = () => { if(nodesOn) return; nodesOn = true; this.unsubs.push(db.collection('nodes').onSnapshot(s => this.onNodes(s), err('your questions'))); };
     this.unsubs.push(db.collection('seen').onSnapshot(s => { this.mergeSeen(s.docs.map(d => [d.id, (d.data() || {}).g])); startNodes(); }, () => startNodes()));
     setTimeout(startNodes, 2500);
     if(sendState !== 'available') setTimeout(() => this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }), 1500);
+  }
+  // v2.84 (29 Nov): the page saves each NEW comment thread it creates into meta/cleanup (ids + added time), so the
+  // delete button always has its own list. Threads younger than 30 min are skipped, so an unanswered question is never deleted.
+  // Taps no longer wait for each other: every tap deletes the next free thread (one named thread per tap).
+  async cleanupRemember(tid){
+    if(!tid || !this.db) return;
+    try{
+      const ref = this.db.doc('meta/cleanup'), sn = await ref.get(), d = sn.exists ? (sn.data() || {}) : {};
+      const ids = Array.isArray(d.ids) ? d.ids.slice() : [], added = Object.assign({}, d.added || {});
+      if(ids.includes(tid)) return; ids.push(tid); added[tid] = Date.now();
+      if(sn.exists) await ref.update({ ids, added }); else await ref.set({ ids, added, done: [] });
+    }catch(e){}
+  }
+  cleanupSet(d){
+    const ids = Array.isArray(d && d.ids) ? d.ids : [], done = new Set(Array.isArray(d && d.done) ? d.done : []);
+    if(!this.cl) this.cl = { done: new Set(), fly: new Set(), last: '', err: '' };
+    done.forEach(x => this.cl.done.add(x));
+    this.cl.ids = ids; this.cl.added = (d && d.added) || {};
+    this.cleanupDraw();
+  }
+  cleanupLeft(){
+    const c = this.cl, cut = Date.now() - 30 * 60 * 1000;
+    return (c.ids || []).filter(x => !c.done.has(x) && !(c.added[x] > cut));
+  }
+  // v2.87 (29 Nov): the delete button lives in Settings > HOUSEKEEPING (it floated over every view before). Each tap
+  // still deletes ONE named old thread; the sheet stays open so taps can queue, and the row's counter updates live.
+  cleanupDraw(){
+    const c = this.cl; if(!c) return;
+    if(c.q == null){ c.q = 0; c.run = false; c.wait = 0; c.back = 0; }
+    const S = this.state; if(S && S.sheet && S.sheet.kind === 'settings'){ clearTimeout(this.clDrawT); this.clDrawT = setTimeout(() => { if(this.state.sheet && this.state.sheet.kind === 'settings') this.settings(); }, 0); }
+  }
+  cleanupRows(){
+    const c = this.cl; if(!c || !this.comments || !this.comments.delete || !((c.ids || []).length)) return [];
+    if(c.q == null){ c.q = 0; c.run = false; c.wait = 0; c.back = 0; }
+    const left = this.cleanupLeft().length, q = Math.min(c.q, left);
+    if(!left && !c.run) return [{ head: true, label: 'HOUSEKEEPING' }, { label: 'Old comments cleared', right: String(c.done.size), sub: 'Nothing left to delete. Cards are never touched.', disabled: true }];
+    const status = c.err ? c.err : c.wait ? 'Pausing ' + Math.ceil((c.wait - Date.now()) / 1000) + ' s (Claude asked to slow down)' : q ? q + ' queued' + (c.last ? ' · last took ' + c.last : '') : c.last ? 'Last took ' + c.last : '';
+    return [{ head: true, label: 'HOUSEKEEPING' }, { label: '🧹 Delete 1 old comment', right: left + ' left', rightAcc: true, keep: true, sub: 'Each tap deletes one old comment thread, never a card. Tap as fast as you like; taps queue up.' + (status ? ' ' + status + '.' : ''), onGo: () => this.cleanupTap() }];
+  }
+  // v2.85 (29 Nov): taps queue up. Every tap saves one delete; the page runs them one at a time and, when Claude says
+  // "slow down" (rate_limited / upstream_error), gives that tap back and pauses (1.5 s, doubling to 20 s) before going on.
+  // Still exactly one named thread per tap; nothing is deleted without a tap behind it.
+  // v2.86: one worker only (c.pumping); in 2.85 a tap during the 150 ms gap started a second worker that hit the same thread, wasting taps.
+  cleanupTap(){
+    const c = this.cl; if(!c) return; this.cleanupDraw();
+    if(c.q < this.cleanupLeft().length) c.q++;
+    c.err = ''; this.cleanupDraw(); this.cleanupPump();
+  }
+  async cleanupPump(){
+    const c = this.cl; if(!c || c.pumping) return; c.pumping = true;
+    try{ while(c.q > 0){
+      const id = this.cleanupLeft()[0]; if(!id){ c.q = 0; break; }
+      c.run = true; c.q--; this.cleanupDraw();
+      const t0 = Date.now(); let ok = false, code = '';
+      try{ await this.comments.delete(id); ok = true; }catch(e){ code = (e && e.code) || 'error'; if(code === 'not_found') ok = true; }
+      c.run = false;
+      if(ok){
+        c.done.add(id); c.back = 0; c.last = ((Date.now() - t0) / 1000).toFixed(1) + ' s';
+        clearTimeout(this.clSaveT); this.clSaveT = setTimeout(() => { this.db.doc('meta/cleanup').update({ done: Array.from(c.done) }).catch(() => {}); }, 800);
+        this.cleanupDraw(); await new Promise(r => setTimeout(r, 150));
+      } else if(code === 'rate_limited' || code === 'upstream_error' || code === 'unavailable'){
+        c.q++; c.back = Math.min(20000, c.back ? c.back * 2 : 1500); c.wait = Date.now() + c.back;
+        const tick = setInterval(() => this.cleanupDraw(), 500); this.cleanupDraw();
+        await new Promise(r => setTimeout(r, c.back)); clearInterval(tick); c.wait = 0;
+      } else { c.q = 0; c.err = 'stopped: ' + code; break; }
+    } } finally { c.pumping = false; }
+    this.cleanupDraw();
   }
   onNodes(s){
     const next = {}; s.docs.forEach(d => next[d.id] = Object.assign({ id: d.id }, d.data() || {}));
@@ -947,6 +1016,7 @@ class Component extends DCLogic {
     { label: 'Sound for new answers: ' + (s.sound ? 'On' : 'Off'), onGo: () => { this.setState(x => ({ sound: !x.sound })); setTimeout(() => this.settings(), 0); if(!s.sound) this.beep(); } },
     { head: true, label: 'READING' },
     { label: 'Show reply highlights: ' + (s.hlOff ? 'Off' : 'On'), sub: 'Parts of an answer you replied to stay marked, with a count of the follow-ups.', onGo: () => { this.setState(x => ({ hlOff: !x.hlOff })); setTimeout(() => this.settings(), 0); } },
+    ...this.cleanupRows(),
     { head: true, label: 'ABOUT' },
     { label: 'Asking goes to the "' + CFG.thread + '" thread', sub: s.sendState === 'available' ? 'Claude is listening. Answers land on the card.' : this.sendReason(), disabled: true }] } }); }
   sendReason(){ const st = this.state.sendState;
@@ -992,7 +1062,7 @@ class Component extends DCLogic {
     const MAX_TRIES = 2; let tries = 0, last = null;
     if(!this.capHit){
       tries++;
-      try{ await this.comments.sendToClaude({ anchor, text }); return; }
+      try{ const r = await this.comments.sendToClaude({ anchor, text }); this.cleanupRemember(r && r.threadId); return; }
       catch(e){ if(['consent_required', 'claude_unavailable', 'invalid', 'forbidden', 'rate_limited'].includes(e.code)) throw e; this.capHit = true; last = e; }
     }
     let ids = [];
@@ -1118,7 +1188,7 @@ class Component extends DCLogic {
   // menu items for both the popover and the bottom sheet
   items(list){ const ph = this.isPhoneNow; return (list || []).map(a => ({ isHead: !!a.head, isDiv: !!a.div, isBtn: !a.head && !a.div, label: a.label || '', sub: a.sub || '', hasSub: !!a.sub, right: a.right || '', hasRight: !!a.right, rightInk: a.rightAcc ? 'var(--accInk)' : 'var(--mute)', rightW: a.rightAcc ? 700 : 400, check: !!a.check, disabled: !!a.disabled, op: a.disabled ? .5 : 1, tag: a.tag || '', hasTag: !!a.tag, lws: a.oneLine ? 'nowrap' : 'normal', lwrap: a.oneLine ? 'normal' : 'anywhere',
     ink: a.danger ? 'var(--del)' : a.accent ? 'var(--accInk)' : a.muted ? 'var(--mute)' : 'var(--ink)', weight: a.weight || (a.accent || a.danger ? 600 : ph ? 500 : 500), bg: a.sel ? 'var(--sel)' : 'transparent',
-    onGo: () => { if(a.disabled) return; this.setState({ pop: null, sheet: null }); a.onGo && a.onGo(); } })); }
+    onGo: () => { if(a.disabled) return; if(!a.keep) this.setState({ pop: null, sheet: null }); a.onGo && a.onGo(); } })); }
   renderVals(){
     const S = this.state, P = this.props; const device = P.device ?? 'auto';
     const isPhone = device === 'phone' || (device === 'auto' && S.width < 760); const framed = device === 'phone' && S.width >= 480; this.isPhoneNow = isPhone;

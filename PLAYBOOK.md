@@ -46,6 +46,14 @@ The page posts a comment saying which draft was sent. Log it wherever you keep r
 
 ## Limits to know
 
-- An artifact holds about 1,000 comment threads. Near the limit, the page reuses threads listed in `meta/inbox`.
+- An artifact holds about 1,000 comment threads, and each thread about 100 comments (seen in use, not a published number). See "Comment limit" below.
 - Database writes to existing documents need `if_version`. If a write fails because the version changed, read the document again and redo the write.
 - A batch can hold up to 50 writes.
+
+## Comment limit
+
+Every question and every "draft sent" tap opens a new comment thread. Cards live in the database and have no limit; only threads do.
+
+1. **Reply slots.** When a new thread fails because the artifact is full, the page sends the question as a reply into a thread listed in `meta/inbox` (`{ids: [...]}`, up to 2 tries per question). Seed it early with about 12 old, resolved thread ids (from `ArtifactComments` read). Each holds about 100 replies, so 12 slots give roughly 1,200 extra messages. Never put these ids in `meta/cleanup`.
+2. **Cleanup button.** Settings → Housekeeping deletes one thread per tap from `meta/cleanup` (`{ids, done, added}`). The page adds its own new threads; to clear older ones, page through `ArtifactComments` read (about 9 threads per page; a small cheap subagent can collect them), drop the `meta/inbox` ids, and append the rest to `ids` with an `if_version` update.
+3. Taps queue and back off on rate limits. Bulk or automatic deletes are not allowed by the runtime, so keep it one tap per thread.

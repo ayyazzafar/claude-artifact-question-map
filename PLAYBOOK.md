@@ -26,6 +26,7 @@ This is for the Claude session that answers the map. Every question asked on a m
 - **No blanks.** A draft is complete and ready to send: no `[placeholders]`, no TBD.
 - **Label guesses** with "(my guess)" or "(my read)".
 - **Quote replies:** if the message starts with `> ` lines, `q` is only the owner's own question, never the quoted words.
+- **Never delete or overwrite `raw`.** On a quote reply, the `> ` lines in `raw` are what the card shows as "You replied to" and what marks the highlighted text in the parent answer. Delete `raw` and both disappear. When you split a quote reply into sibling or child cards, copy the same `raw` (with its `> ` lines) onto each new card, so each one still shows what it replies to.
 - **News on an answered card** goes on a new child card. If anything on the old card is now wrong, fix it at once: strike wrong lines with `~~like this~~`.
 - **A draft that's been replaced:** set `cancelled: true`, `cancelReason` and `useInstead` (the id of the card to use) on the old draft, in the same write as the new one.
 - **Steps the owner must take** get their own child card (for example "▶ Your step: …"), so they're never hidden inside a long answer.

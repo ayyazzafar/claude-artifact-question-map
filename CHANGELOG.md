@@ -2,6 +2,9 @@
 
 Newest first. Bump `VERSION` with every change, add a line here, then rebuild and republish your maps.
 
+## 2.88 (7 Dec 2026)
+- PLAYBOOK: "If questions stop reaching your session": after a restart, republish the map with a tiny edit from the answering session to get its local watch back. The `wake: no_address` field is about cloud sessions only. Docs only, no rebuild needed.
+
 ## 2.87 (29 Nov 2026)
 - Clean up old comments from inside the map: **Settings → Housekeeping → 🧹 Delete 1 old comment**, with a live "N left" counter.
   - Each tap deletes one named comment thread (never a card). Fast taps queue up and run one at a time; when Claude asks to slow down, the page pauses (1.5 s, doubling to 20 s) and retries, so no tap is wasted.

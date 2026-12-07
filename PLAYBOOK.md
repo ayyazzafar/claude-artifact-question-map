@@ -9,6 +9,16 @@ This is for the Claude session that answers the map. Every question asked on a m
    `Question Map question (node <id>, under <parentId|top>, tree <treeId> "<tree name>"): <text>`
 3. If your session watches the artifact, the comment wakes it. Read it with `ArtifactComments read`.
 
+### If questions stop reaching your session
+
+After a Claude restart, the session's watch on the map can drop ("Stopped watching … connection lost"). Then "Send to Claude" wakes some other session, often a cloud session that has none of your notes.
+
+**Fix (30 seconds):** from the session that should answer, republish the map with a tiny edit, for example `edit_version` that adds or fixes the `<meta name="claude:search">` line. A session gets its local watch from its own publish, and the next Send to Claude wakes it again.
+
+- **Ignore the `wake` field.** `watch` and every publish return `wake: not_armed / no_address` on a local session. That field is about cloud sessions only, so don't troubleshoot it.
+- **Don't toggle Remote Control.** It doesn't help.
+- **Test it** with a throwaway page if unsure: publish it from the session, press Send to Claude on it, and see if the session wakes.
+
 ## How answering works
 
 1. Research properly before you answer: the repo, your notes and the sources.

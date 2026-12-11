@@ -19,6 +19,24 @@ After a Claude restart, the session's watch on the map can drop ("Stopped watchi
 - **Don't toggle Remote Control.** It doesn't help.
 - **Test it** with a throwaway page if unsure: publish it from the session, press Send to Claude on it, and see if the session wakes.
 
+### Questions from other devices (cross-device wake, v2.89)
+
+**What we found:**
+- A "Send to Claude" comment only wakes the session on the computer whose Claude desktop app sent it. A question asked from a phone, a tablet or a second computer lands in the database but pings nobody.
+- A background "relay" window (an open copy of the map that forwards other devices' questions with `sendToClaude`) does not work. The runtime refuses it with `claude_unavailable`: send to Claude is allowed only from the viewer's own gesture.
+- Asking from inside the installed desktop app doesn't ping the session either.
+
+**What works: wake files.**
+1. Build with `--wake-files [MAP_ID]` (MAP_ID defaults to a slug of the title; the build prints the folder). Republish.
+2. On the computer where the answering session runs, install the map as a desktop app (Settings → App → Install as an app) and keep it open; the menu bar item keeps it alive. Tap **Turn on** once and allow full access.
+3. The app now keeps one file per waiting card in `~/.question-map/<MAP_ID>/waiting/<card id>.json` (`{id, q, at}`) and deletes it once the card is answered. A draft marked Sent in the last 10 minutes gets a file too, named `sent-<card id>-<draft index>.json`.
+4. In the answering session, start the watcher with Bash `run_in_background`: `scripts/wake-watch.sh --once <MAP_ID>`. It exits on the first new file, which wakes the session. Or run it without `--once` as a persistent Monitor.
+5. On each wake: answer **every** card still `pending` (query the database, not just the one id), log any `sent-…` wake as sent (no reply needed on the card), then start the watcher again.
+
+**After a restart** the watcher is gone. Register `scripts/sessionstart-hook.sh` (set its three values) as a SessionStart hook, so the owning session re-arms it by itself. Optional: run `scripts/watcher-alarm.sh <MAP_ID>` every 60 s from launchd; it shows a macOS notification when a question waits while the watcher is down. Example `~/Library/LaunchAgents/<label>.plist` body: `ProgramArguments` = `/bin/zsh`, `<path>/watcher-alarm.sh`, `<MAP_ID>`; `StartInterval` = `60`. Load it with `launchctl load <plist>`.
+
+A question asked in the session computer's own artifact pane may arrive twice (wake file and comment). Skip a card that is already answered.
+
 ## How answering works
 
 1. Research properly before you answer: the repo, your notes and the sources.

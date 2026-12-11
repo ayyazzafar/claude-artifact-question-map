@@ -12,7 +12,7 @@ Built for people who work with several Claude sessions and get lost in long chat
 - **Claude answers on the card.** Asking posts a comment on the artifact. That comment wakes the Claude Code session watching the map, and the session writes its answer into the card.
 - **Drafts you can send.** When the answer includes a message for someone else, it appears as a draft with Copy and Sent buttons.
 - **Unread tracking.** New and unread answers are marked, and that state syncs across your devices.
-- **Desktop app.** Install the map as an app from the Claude desktop app (artifact menu → Install as app). It shows the unread count on its Dock icon and, once you allow it, in the menu bar, and notifies you of new answers.
+- **Desktop app.** Install the map as an app from Settings → App (or the artifact menu → Install as app). It shows the unread count on its Dock icon and, once you allow it, in the menu bar, and notifies you of new answers.
 - **Organised.** Workspaces, folders, several trees per map, search, Focus mode and a phone layout.
 
 ## What you need
@@ -31,6 +31,10 @@ Built for people who work with several Claude sessions and get lost in long chat
 3. Open the artifact and ask your first question. Your session answers following [PLAYBOOK.md](PLAYBOOK.md).
 
 After the first publish, rebuild with `--url <artifact url>` so the map knows its own address.
+
+### Questions from your phone or another computer
+
+Comments only wake the session on the computer that sent them. To get questions from any device, build with `--wake-files`, install the map as a desktop app on the session's computer, and run `scripts/wake-watch.sh` in the session. Steps in [PLAYBOOK.md](PLAYBOOK.md#questions-from-other-devices-cross-device-wake-v289).
 
 ### Several maps
 
@@ -53,6 +57,7 @@ This repo is the single source of the map code. Each map's cards live in its own
 | `logic.js` | Data layer: cards, trees, sync with the artifact database, asking and sending |
 | `support.js` | Small rendering runtime the template needs |
 | `PLAYBOOK.md` | How the answering Claude session should write answers |
+| `scripts/` | Cross-device wake: `wake-watch.sh` (watcher), `watcher-alarm.sh` (macOS reminder), `sessionstart-hook.sh` (re-arm after restart) |
 | `VERSION`, `CHANGELOG.md` | Version stamp and history |
 
 ## License

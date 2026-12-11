@@ -2,6 +2,13 @@
 
 Newest first. Bump `VERSION` with every change, add a line here, then rebuild and republish your maps.
 
+## 2.89 (11 Dec 2026)
+- **Install button.** Outside the installed app, the map now offers to install itself: a one-time toast per device and a **Settings → App** row (*Install as an app*, or *Open the app* once installed). Uses `claude.use('desktop').install`.
+- **Cross-device wake (opt-in).** Build with `--wake-files [MAP_ID]`. The installed desktop app then asks for the `full-access` permission too, and writes one small file per waiting card (and per draft marked Sent in the last 10 minutes) to `~/.question-map/<MAP_ID>/waiting/`. `scripts/wake-watch.sh` runs inside the answering session and wakes it when a new file appears, so questions asked on a phone or another computer reach it within seconds.
+- New `scripts/`: `wake-watch.sh` (zero-token watcher, `--once` mode, lock and alive marker), `watcher-alarm.sh` (macOS notification when a question waits but the watcher is down) and `sessionstart-hook.sh` (re-arms the watcher after a restart).
+- PLAYBOOK: "Questions from other devices" explains why this is needed and what doesn't work.
+- Maps built without `--wake-files` behave exactly as before, apart from the install offer.
+
 ## 2.88 (7 Dec 2026)
 - PLAYBOOK: "If questions stop reaching your session": after a restart, republish the map with a tiny edit from the answering session to get its local watch back. The `wake: no_address` field is about cloud sessions only. Docs only, no rebuild needed.
 

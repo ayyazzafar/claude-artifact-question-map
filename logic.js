@@ -279,6 +279,7 @@ class Component extends DCLogic {
   }
   onNodes(s){
     const next = {}; s.docs.forEach(d => next[d.id] = Object.assign({ id: d.id }, d.data() || {}));
+    this.wakeFiles(next);
     const first = !this.state.loaded;
     let seen = this.state.seen;
     if(first && this.state.firstSeen){ seen = {}; Object.values(next).forEach(n => { const g = sig(n); if(g) seen[n.id] = g; }); save('qm-seen', seen); }
@@ -419,16 +420,48 @@ class Component extends DCLogic {
   // Dock badge = the same count as the Inbox badge (needs no permission). Menu bar item and notifications need the
   // person's OK: asked from a button in a toast (never bare on load), and the page works the same if they say no.
   async deskInit(d){
+    // v2.89: outside the installed app, use('desktop') holds only `install`. Offer it: a Settings row plus a one-time toast per device.
+    if(d && !d.app && d.install){ this.deskInst = d.install; let st = ''; try{ st = await d.install.state(); }catch(e){}
+      this.setState({ deskInstall: st });
+      if(st === 'available' && !localStorage.getItem('qm-install-offered')){ try{ localStorage.setItem('qm-install-offered', '1'); }catch(e){}
+        setTimeout(() => this.showToast({ kind: 'info', icon: '⬇', ms: 20000, text: 'Install this map as an app on this computer?', action: 'Install', onAction: () => this.deskInstallGo() }), 3000); }
+      return; }
     if(!d || !d.app || !d.permissions) return;
     this.desk = d;
     try{ this.deskPerm = await d.permissions.state(); }catch(e){ this.deskPerm = {}; }
-    this.deskSync(true);
-    const p = this.deskPerm || {};
-    if(p.notifications === 'prompt' || p['menu-bar'] === 'prompt') setTimeout(() => this.showToast({ kind: 'info', icon: '🔔', ms: 20000, text: 'Get a notification for each new answer and the unread count in the menu bar?', action: 'Turn on', onAction: () => this.deskAsk() }), 2500);
+    this.deskSync(true); this.wakeFiles(this.state.nodes || {});
+    const p = this.deskPerm || {}; const wantFs = !!CFG.wakeDir && p['full-access'] === 'prompt';
+    if(p.notifications === 'prompt' || p['menu-bar'] === 'prompt' || wantFs) setTimeout(() => this.showToast({ kind: 'info', icon: '🔔', ms: 20000,
+      text: CFG.wakeDir ? 'Turn on notifications, the menu bar count and live pings for questions asked on your other devices?' : 'Get a notification for each new answer and the unread count in the menu bar?',
+      action: 'Turn on', onAction: () => this.deskAsk() }), 2500);
+  }
+  async deskInstallGo(){
+    this.setState({ toast: null }); const i = this.deskInst; if(!i) return;
+    try{ if(this.state.deskInstall === 'installed' && i.open) await i.open(); else await i.request(); }catch(e){ this.showToast({ kind: 'info', icon: '!', text: 'Could not install: ' + (e.message || e.code || e) }); }
+    try{ this.setState({ deskInstall: await i.state() }); }catch(e){}
+  }
+  // v2.89: cross-device wake (opt-in, build.py --wake-files). A "Send to Claude" comment only wakes the session on the
+  // computer whose desktop app sent it, so questions asked on a phone or another computer never ping it. Instead the
+  // installed app (with the "full-access" permission) keeps one small JSON file per waiting card in CFG.wakeDir, plus one
+  // per draft marked Sent in the last 10 minutes (key sent-<card>-<draft index>), and removes each once it is answered or
+  // older. A zero-token watcher in the answering session (scripts/wake-watch.sh) sees new files and wakes the session.
+  async wakeFiles(nodes){
+    const d = this.desk; const dir = CFG.wakeDir; if(!dir || !d || !d.fs || (this.deskPerm || {})['full-access'] !== 'granted') return;
+    try{ if(!this.wakeDirOk){ await d.fs.mkdir(dir, { recursive: true }); this.wakeDirOk = true; } }catch(e){ return; }
+    const done = this.wakeDone || (this.wakeDone = new Set());
+    const wanted = new Map(); const now = Date.now();
+    Object.values(nodes).forEach(n => { if(!n) return;
+      if(n.status === 'pending') wanted.set(n.id, String(n.qHead || n.q || '').slice(0, 300));
+      msgsOf(n).forEach((m, i) => { if(m.sent && m.sentAt && now - m.sentAt < 10 * 60 * 1000)
+        wanted.set('sent-' + n.id + '-' + i, ('SENT: draft ' + (i + 1) + (m.label ? ' "' + m.label + '"' : '') + ' on card "' + (n.qHead || n.q || '') + '"').slice(0, 300)); }); });
+    for(const [key, q] of wanted) if(!done.has(key)){ done.add(key);
+      d.fs.writeFile(dir + '/' + key + '.json', JSON.stringify({ id: key, q, at: now }), 'utf8').catch(() => done.delete(key)); }
+    for(const key of Array.from(done)) if(!wanted.has(key)){ done.delete(key); d.fs.rm(dir + '/' + key + '.json', { force: true }).catch(() => {}); }
   }
   async deskAsk(){
     this.setState({ toast: null }); const d = this.desk; if(!d) return;
-    try{ this.deskPerm = await d.permissions.request(['notifications', 'menu-bar']); }catch(e){}
+    try{ this.deskPerm = await d.permissions.request(['notifications', 'menu-bar'].concat(CFG.wakeDir ? ['full-access'] : [])); }catch(e){}
+    this.wakeFiles(this.state.nodes || {});
     this.deskSync(true);
   }
   deskSync(force){
@@ -1017,6 +1050,8 @@ class Component extends DCLogic {
     { head: true, label: 'READING' },
     { label: 'Show reply highlights: ' + (s.hlOff ? 'Off' : 'On'), sub: 'Parts of an answer you replied to stay marked, with a count of the follow-ups.', onGo: () => { this.setState(x => ({ hlOff: !x.hlOff })); setTimeout(() => this.settings(), 0); } },
     ...this.cleanupRows(),
+    ...(s.deskInstall === 'available' ? [{ head: true, label: 'APP' }, { label: 'Install as an app', sub: 'Opens in its own window, with an unread badge on its icon.', onGo: () => this.deskInstallGo() }]
+      : s.deskInstall === 'installed' ? [{ head: true, label: 'APP' }, { label: 'Open the app', onGo: () => this.deskInstallGo() }] : []),
     { head: true, label: 'ABOUT' },
     { label: 'Asking goes to the "' + CFG.thread + '" thread', sub: s.sendState === 'available' ? 'Claude is listening. Answers land on the card.' : this.sendReason(), disabled: true }] } }); }
   sendReason(){ const st = this.state.sendState;

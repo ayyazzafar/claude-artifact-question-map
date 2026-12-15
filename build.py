@@ -21,6 +21,7 @@ p.add_argument('--out', required=True)
 p.add_argument('--standalone', action='store_true', help='list no other maps (a map that belongs to another Claude project, e.g. the kids project)')
 p.add_argument('--url', default='', help='this map\'s own artifact URL (else looked up in the maps file by --out)')
 p.add_argument('--maps', default='', help='optional JSON list of your maps [{title, topic, thread, url, file}] so each map can switch to the others')
+p.add_argument('--relay', action='store_true', help='relay mode: only the window switched on as relay host (Settings, per device) sends questions to Claude; other windows mark them waiting and the host sends them. Off unless a device turns it on')
 p.add_argument('--wake-files', nargs='?', const='auto', default='', metavar='MAP_ID', help='cross-device wake: the installed desktop app (with full access) writes one file per waiting card to ~/.question-map/<MAP_ID>/waiting/ for scripts/wake-watch.sh. MAP_ID defaults to a slug of --title')
 a = p.parse_args()
 
@@ -100,6 +101,7 @@ self_thread = next((m.get('thread') for m in maps if self_url and m.get('url') =
 if a.standalone: others = []
 wake_id = (re.sub(r'[^a-z0-9]+', '-', a.title.lower()).strip('-') or 'question-map') if a.wake_files == 'auto' else re.sub(r'[^A-Za-z0-9._-]+', '-', a.wake_files).strip('-')
 cfg = {'title': a.title, 'topic': a.topic, 'thread': self_thread or a.thread, 'selfUrl': self_url, 'maps': others}
+if a.relay: cfg['relay'] = True
 if wake_id: cfg['wakeDir'] = '~/.question-map/' + wake_id + '/waiting'
 perms = ['notifications', 'menu-bar'] + (['full-access'] if wake_id else [])
 sup = (here / 'support.js').read_text()
@@ -134,4 +136,4 @@ html,body{{height:100%;background:var(--page)}}
 '''
 pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
 pathlib.Path(a.out).write_text(page)
-print('built', a.out, len(page), 'bytes' + (', wake files in ~/.question-map/' + wake_id + '/waiting' if wake_id else ''))
+print('built', a.out, len(page), 'bytes' + (', wake files in ~/.question-map/' + wake_id + '/waiting' if wake_id else '') + (', relay on' if a.relay else ''))

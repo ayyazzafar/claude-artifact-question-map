@@ -2,6 +2,11 @@
 
 Newest first. Bump `VERSION` with every change, add a line here, then rebuild and republish your maps.
 
+## 2.91 (15 Dec 2026)
+- **Relay (opt-in).** Build with `--relay`. Then only one window sends questions to Claude: the one switched on in **Settings → Real-time (relay)** (*This window sends questions to Claude*), saved on that device only and Off by default. Every other window (phone, another computer) saves its question with `relay: 'wait'`; the relay window sends waiting questions from the last 3 days one at a time, 1.5 s apart, and marks each `relay: 'sent'` with `relaySentAt`. Retry and quote-reply work from any window signed in; the "Claude isn't listening" toast is not shown in relay maps.
+- First used by hand on one map on 11 Dec 2026; now in the engine. Works next to `--wake-files` (2.89): wake files ping the session for any waiting card, the relay sends the actual comment.
+- Maps built without `--relay` behave exactly as 2.90.
+
 ## 2.90 (15 Dec 2026)
 - **Badge matches the Inboxes.** The Dock badge counted unsent drafts in every workspace, but the line under the Inbox headline only named unread answers elsewhere, so a draft in another workspace showed on the badge with nothing pointing to it. That line now counts both ("1 to send in Money", "2 unread and 1 to send in 2 other workspaces") and is a link: tap it to open that workspace's Inbox (the one with the most, if several).
 - Badge, each Inbox and that line now share one count (`window.__QM_COUNTS` in `logic.js`). `node scripts/check-counts.js` checks that badge = this Inbox + the line, for every workspace.

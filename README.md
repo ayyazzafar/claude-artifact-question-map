@@ -36,6 +36,8 @@ After the first publish, rebuild with `--url <artifact url>` so the map knows it
 
 Comments only wake the session on the computer that sent them. To get questions from any device, build with `--wake-files`, install the map as a desktop app on the session's computer, and run `scripts/wake-watch.sh` in the session. Steps in [PLAYBOOK.md](PLAYBOOK.md#questions-from-other-devices-cross-device-wake-v289).
 
+Or build with `--relay` (v2.91): questions from any device wait on the map, and one window you switch on in **Settings → Real-time (relay)** (on the session's computer) sends them to Claude.
+
 ### Several maps
 
 Use one map per Claude session. Wake-ups work per artifact, so a shared map would wake every session for every question. To let your maps link to each other, copy `maps.example.json` to `maps.json` (it's git-ignored), fill it in and pass `--maps maps.json`.

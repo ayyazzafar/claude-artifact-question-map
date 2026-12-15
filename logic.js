@@ -201,7 +201,9 @@ class Component extends DCLogic {
     C.use('desktop').then(d => this.deskInit(d), () => {}); /* v2.81: installed desktop app (badge, menu bar, notifications) */
     if(!db){ this.setState({ status: 'signedout' }); return; }
     let sendState = 'off'; if(comments){ try{ sendState = await comments.canSendToClaude(); }catch(e){} }
-    this.setState({ sendState });
+    /* v2.91 relay (opt-in, build.py --relay; first used on 11 Dec 2026): one window per device is switched on as the relay host in Settings
+       (stored on that device only). Other windows never ping Claude themselves: they mark the question relay:'wait' and the host sends it. */
+    this.setState({ sendState, relayHost: !!CFG.relay && load('qm-relay-host', false) === true && sendState === 'available' });
     this.legacy = new Set(); this.legacyLoaded = false; this.surfacing = {};
     const err = what => e => this.showToast({ kind: 'info', icon: '!', text: 'Could not load ' + what + ': ' + (e && e.message || e) });
     const coll = (name, key) => db.collection(name).onSnapshot(s => { const next = {}; s.docs.forEach(d => next[d.id] = Object.assign({ id: d.id }, d.data() || {})); this.setState({ [key]: next }); }, err(name));
@@ -216,7 +218,7 @@ class Component extends DCLogic {
     let nodesOn = false; const startNodes = () => { if(nodesOn) return; nodesOn = true; this.unsubs.push(db.collection('nodes').onSnapshot(s => this.onNodes(s), err('your questions'))); };
     this.unsubs.push(db.collection('seen').onSnapshot(s => { this.mergeSeen(s.docs.map(d => [d.id, (d.data() || {}).g])); startNodes(); }, () => startNodes()));
     setTimeout(startNodes, 2500);
-    if(sendState !== 'available') setTimeout(() => this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }), 1500);
+    if(!CFG.relay && sendState !== 'available') setTimeout(() => this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }), 1500);
   }
   // v2.84 (29 Nov): the page saves each NEW comment thread it creates into meta/cleanup (ids + added time), so the
   // delete button always has its own list. Threads younger than 30 min are skipped, so an unanswered question is never deleted.
@@ -294,6 +296,7 @@ class Component extends DCLogic {
     const wasNew = new Set(Object.values(this.state.nodes).filter(n => { const g = sig(n); return g && seen[n.id] !== g; }).map(n => n.id));
     const arrived = first ? [] : Object.values(next).filter(n => { const g = sig(n); return g && seen[n.id] !== g && !wasNew.has(n.id); }).map(n => n.id);
     this.setState({ nodes: next, loaded: true, status: 'ok', seen });
+    if(this.state.relayHost) setTimeout(() => this.relayPending(next), 0);
     if(arrived.length) setTimeout(() => this.arrived(arrived), 0);
     Object.values(next).forEach(n => { const g = sig(n); if(g && seen[n.id] !== g) this.surface(n, next); });
     this.stamp(next);
@@ -362,6 +365,14 @@ class Component extends DCLogic {
   observe(){ const root = this.rootRef.current; if(!root || !this.io) return; const els = [...root.querySelectorAll('[data-newcard]')].filter(e => e.getAttribute('data-newcard')); const sig2 = els.map(e => e.getAttribute('data-newcard')).join(',') + '|' + els.length; if(sig2 === this.sig2 && this.els && els.every((e, i) => e === this.els[i])) return; this.sig2 = sig2; this.els = els; this.io.disconnect(); els.forEach(e => this.io.observe(e)); }
 
   // ---- writes ----
+  // v2.91 relay host: send every question another window left waiting (newest 3 days), one at a time, 1.5 s apart (rate limit)
+  async relayPending(next){
+    this.relayDone = this.relayDone || {}; if(this.relayBusy) { this.relayAgain = true; return; } this.relayBusy = true;
+    try{ const todo = Object.values(next).filter(n => n.relay === 'wait' && n.status === 'pending' && !n.upl && !this.relayDone[n.id] && Date.now() - (n.createdAt || 0) < 3 * 24 * 3600 * 1000).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      for(const n of todo){ this.relayDone[n.id] = 1; if(!(await this.w(n.id, { relay: 'sent', relaySentAt: Date.now() }))) continue;
+        const all = this.state.nodes; let t = n.tree, p = n.parent; while(!t && p && all[p]){ t = all[p].tree; p = all[p].parent; }
+        await this.deliver(n.id, n.parent || null, t || '', n.raw || n.q || '', n.files || [], this.rootRef.current, true); await new Promise(r => setTimeout(r, 1500)); } }
+    finally{ this.relayBusy = false; if(this.relayAgain){ this.relayAgain = false; setTimeout(() => this.relayPending(this.state.nodes), 0); } } }
   async w(id, patch){ if(!this.db) return false; try{ await this.db.collection('nodes').doc(id).update(patch); return true; }catch(e){ this.showToast({ kind: 'info', icon: '!', text: 'Could not save: ' + (e.message || e.code) }); return false; } }
   markSeen(id, also){ const ids = [id].concat(also || []); const seen = Object.assign({}, this.state.seen); const ch = []; ids.forEach(i => { const cc = this.cardsNow && this.cardsNow[i]; if(cc && cc.sig && seen[i] !== cc.sig){ seen[i] = cc.sig; ch.push(i); } }); if(!ch.length) return; save('qm-seen', seen); this.setState({ seen }); this.pushSeen(ch.map(i => [i, seen[i]])); }
   pushSeen(pairs){ if(!this.db || !pairs.length) return; pairs.forEach(([i, g]) => { try{ Promise.resolve(this.db.collection('seen').doc(i).set({ g: String(g), at: Date.now() })).catch(() => {}); }catch(e){} }); }
@@ -791,7 +802,7 @@ class Component extends DCLogic {
   async qrSend(note){
     const s = this.qr.sel; if(!s) return; const st = this.state;
     if(!this.db){ this.showToast({ kind: 'info', icon: '!', text: 'Saving is unavailable here. Open the map signed in to claude.ai.' }); return; }
-    if(!this.comments || st.sendState !== 'available'){ this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }); return; }
+    if(!CFG.relay && (!this.comments || st.sendState !== 'available')){ this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }); return; }
     const imgs = (this.qr.imgs || []).slice(); if(imgs.some(i => i.status === 'up')){ this.showToast({ kind: 'info', icon: '!', text: 'Wait for the image to finish uploading, then send.' }); return; }
     const c = this.cardsNow[s.cid]; if(!c) return; const qx = [{ quote: s.text, note: (note || '').trim(), imgs }]; const text = composeQuotes(qx); const files = qImgFiles(qx);
     const now = Date.now(); const id = 'n' + now.toString(36) + Math.random().toString(36).slice(2, 6);
@@ -1060,8 +1071,10 @@ class Component extends DCLogic {
     ...this.cleanupRows(),
     ...(s.deskInstall === 'available' ? [{ head: true, label: 'APP' }, { label: 'Install as an app', sub: 'Opens in its own window, with an unread badge on its icon.', onGo: () => this.deskInstallGo() }]
       : s.deskInstall === 'installed' ? [{ head: true, label: 'APP' }, { label: 'Open the app', onGo: () => this.deskInstallGo() }] : []),
+    ...(CFG.relay ? [{ head: true, label: 'REAL-TIME (RELAY)' },
+    { label: 'This window sends questions to Claude: ' + (s.relayHost ? 'On' : 'Off'), sub: s.relayHost ? 'This is the relay. Keep it open in the Claude app on the computer that runs the session.' : 'Off: questions from here wait for the relay window to send them. Turn On only in the Claude app on the computer that runs the session.', onGo: () => { if(!s.relayHost && s.sendState !== 'available'){ this.showToast({ kind: 'info', icon: '!', text: 'This window can\'t reach Claude. Turn the relay on in the Claude app on the computer that runs the session.' }); return; } const on = !s.relayHost; save('qm-relay-host', on); this.setState({ relayHost: on }); if(on) setTimeout(() => this.relayPending(this.state.nodes), 0); setTimeout(() => this.settings(), 0); } }] : []),
     { head: true, label: 'ABOUT' },
-    { label: 'Asking goes to the "' + CFG.thread + '" thread', sub: s.sendState === 'available' ? 'Claude is listening. Answers land on the card.' : this.sendReason(), disabled: true }] } }); }
+    { label: 'Asking goes to the "' + CFG.thread + '" thread', sub: CFG.relay ? (s.relayHost ? 'This window is the relay: questions from every device go to Claude from here.' : 'Questions from this window are sent by the relay window (the Claude app on the session\'s computer).') : s.sendState === 'available' ? 'Claude is listening. Answers land on the card.' : this.sendReason(), disabled: true }] } }); }
   sendReason(){ const st = this.state.sendState;
     if(!this.comments) return 'Asking from this page is unavailable here. Open the map on claude.ai as its owner.';
     if(st === 'no_session') return 'Claude isn\'t listening right now. Ask in the "' + CFG.thread + '" thread instead.';
@@ -1077,7 +1090,7 @@ class Component extends DCLogic {
     if(quotes.length) text = (composeQuotes(quotes) + (typed ? '\n\n' + typed : '')).trim(); /* v2.58 */
     if(!text && !files.length && !upNow.length) return;
     if(!this.db){ this.showToast({ kind: 'info', icon: '!', text: 'Saving is unavailable here. Open the map signed in to claude.ai.' }); return; }
-    if(!this.comments || s.sendState !== 'available'){ this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }); return; }
+    if(!CFG.relay && (!this.comments || s.sendState !== 'available')){ this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }); return; }
     const [kind, ref] = key.split(':'); let tree, parent;
     if(kind === 'tree'){ tree = ref; parent = null; } else { const c = this.cardsNow[ref]; if(!c) return; tree = c.tree; parent = c.id; }
     const parts = splitQs(text || '(see attached)'); const now = Date.now();
@@ -1119,7 +1132,9 @@ class Component extends DCLogic {
     }
     throw last || { code: 'upstream_error', message: 'comment thread limit reached and no reply thread left (meta/inbox)' };
   }
-  async deliver(id, parent, tree, text, files, anchorEl){
+  async deliver(id, parent, tree, text, files, anchorEl, viaRelay){
+    if(CFG.relay && !this.state.relayHost && !viaRelay){ await this.w(id, { relay: 'wait', relayAt: Date.now() }); return; }
+    if(CFG.relay && !this.comments){ await this.w(id, { status: 'error', a: 'Not sent: this window cannot reach Claude.' }); return; }
     try{
       // v2.16: the Ask box can unmount right after sending (full box -> pill), so fall back to the page root
       const el = anchorEl && anchorEl.isConnected ? anchorEl : this.rootRef.current;
@@ -1139,7 +1154,8 @@ class Component extends DCLogic {
     }
   }
   async retry(c){
-    if(!this.comments || this.state.sendState !== 'available'){ this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }); return; }
+    if(CFG.relay){ if(!this.db){ this.showToast({ kind: 'info', icon: '!', text: 'Saving is unavailable here. Open the map signed in to claude.ai.' }); return; } }
+    else if(!this.comments || this.state.sendState !== 'available'){ this.showToast({ kind: 'info', icon: '!', text: this.sendReason() }); return; }
     const n = this.state.nodes[c.id] || {};
     const job = (this.upJobs || {})[c.id];
     if(job && job.bad && job.bad.every(b => this.upFile && this.upFile[b.lid])){ const again = job.bad; job.bad = null; job.waits = again.map(b => { const f = this.upFile[b.lid]; return this.upOne(f, b.type).then(r => ({ ok: true, id: r.id, name: f.name, type: b.type, size: r.sizeBytes }), e => ({ ok: false, name: f.name, type: b.type, lid: b.lid, msg: e.message || e.code })); });

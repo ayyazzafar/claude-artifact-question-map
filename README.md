@@ -57,7 +57,7 @@ This repo is the single source of the map code. Each map's cards live in its own
 | `logic.js` | Data layer: cards, trees, sync with the artifact database, asking and sending |
 | `support.js` | Small rendering runtime the template needs |
 | `PLAYBOOK.md` | How the answering Claude session should write answers |
-| `scripts/` | Cross-device wake: `wake-watch.sh` (watcher), `watcher-alarm.sh` (macOS reminder), `sessionstart-hook.sh` (re-arm after restart) |
+| `scripts/` | Cross-device wake: `wake-watch.sh` (watcher), `watcher-alarm.sh` (macOS reminder), `sessionstart-hook.sh` (re-arm after restart); `check-counts.js` (badge = Inbox counts self-check, `node scripts/check-counts.js`) |
 | `VERSION`, `CHANGELOG.md` | Version stamp and history |
 
 ## License

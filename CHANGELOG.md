@@ -2,6 +2,10 @@
 
 Newest first. Bump `VERSION` with every change, add a line here, then rebuild and republish your maps.
 
+## 2.90 (15 Dec 2026)
+- **Badge matches the Inboxes.** The Dock badge counted unsent drafts in every workspace, but the line under the Inbox headline only named unread answers elsewhere, so a draft in another workspace showed on the badge with nothing pointing to it. That line now counts both ("1 to send in Money", "2 unread and 1 to send in 2 other workspaces") and is a link: tap it to open that workspace's Inbox (the one with the most, if several).
+- Badge, each Inbox and that line now share one count (`window.__QM_COUNTS` in `logic.js`). `node scripts/check-counts.js` checks that badge = this Inbox + the line, for every workspace.
+
 ## 2.89 (11 Dec 2026)
 - **Install button.** Outside the installed app, the map now offers to install itself: a one-time toast per device and a **Settings → App** row (*Install as an app*, or *Open the app* once installed). Uses `claude.use('desktop').install`.
 - **Cross-device wake (opt-in).** Build with `--wake-files [MAP_ID]`. The installed desktop app then asks for the `full-access` permission too, and writes one small file per waiting card (and per draft marked Sent in the last 10 minutes) to `~/.question-map/<MAP_ID>/waiting/`. `scripts/wake-watch.sh` runs inside the answering session and wakes it when a new file appears, so questions asked on a phone or another computer reach it within seconds.

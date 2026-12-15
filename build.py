@@ -76,6 +76,10 @@ MAPBTN = ('<button onClick="{{ openMapPicker }}" title="Switch map" aria-label="
 sub('<span style="font:500 23px \'Newsreader\',serif">Question Map</span>', MAPBTN.replace('SIZE', '21'))
 sub('<span style="font:500 22px \'Newsreader\',serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ appTitle }}</span>', MAPBTN.replace('SIZE', '22'))
 sub('>Settings and demo</button>', '>Settings</button>')
+# v2.90: "N unread / N to send in <workspace>" under the Inbox headline is a link to that workspace's Inbox
+sub('<sc-if value="{{ inbox.hasSubline }}"><div style="font-size:16px;color:var(--mute)">{{ inbox.subline }}</div></sc-if>',
+    '<sc-if value="{{ inbox.hasElse }}"><button onClick="{{ inbox.onElse }}" aria-label="{{ inbox.elseAria }}" style="align-self:flex-start;padding:0;font-size:16px;color:var(--accInk);text-decoration:underline;text-underline-offset:3px;text-align:left">{{ inbox.elseLine }} ›</button></sc-if>'
+    '<sc-if value="{{ inbox.hasSubline }}"><div style="font-size:16px;color:var(--mute)">{{ inbox.subline }}</div></sc-if>')
 # v2.48: a draft Claude cancelled shows a red "Don't send" box, struck-through text, and no Copy / Mark sent
 sub('<div style="font-size:16px;line-height:1.55;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal">{{ d.text }}</div>',
     '<sc-if value="{{ d.isCancelled }}"><div role="note" style="border:1.5px solid var(--del);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:14.5px;line-height:1.45"><span><b style="font-weight:700;color:var(--del)">\U0001F6AB Don\u2019t send this draft.</b> {{ d.cancelWhy }}</span>'

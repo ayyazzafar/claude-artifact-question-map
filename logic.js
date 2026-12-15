@@ -1,5 +1,13 @@
 // Question Map v2 logic: the designer's prototype logic, wired to the page's shared db, comments and assets.
 // Built into the page by build.py as window.__QM_LOGIC(DCLogic, React) so support.js never needs eval.
+// v2.90: one count for the Dock badge, each workspace's Inbox and the "elsewhere" line under the Inbox headline,
+// so the badge always equals what the Inboxes show. ur = unread answers, dr = unsent drafts on cards not read or done.
+window.__QM_COUNTS = function(cards, wsOf){
+  const per = {}; let badge = 0;
+  const add = (ws, k) => { const r = per[ws] = per[ws] || { ur: 0, dr: 0 }; r[k]++; badge++; };
+  cards.forEach(c => { const ws = wsOf(c); if(c.status === 'answered' && !c.read && !c.done) add(ws, 'ur'); if(!c.done && !c.read) (c.drafts || []).forEach(d => { if(!d.sent) add(ws, 'dr'); }); });
+  return { badge, per };
+};
 window.__QM_LOGIC = function(DCLogic, React){
 const CFG = window.QM_CONFIG || { title: 'Question Map', topic: 'Questions', thread: 'this project' };
 const MIN = 60000, LS = 'qm2-state';
@@ -1278,8 +1286,12 @@ class Component extends DCLogic {
     const wsNew = {}, wsUr = {}; all.forEach(c => { const t = treeById[c.tree]; if(!t) return; if(isNew(c)) wsNew[t.ws] = (wsNew[t.ws] || 0) + 1; if(isUnread(c)) wsUr[t.ws] = (wsUr[t.ws] || 0) + 1; }); this.wsNewNow = wsNew; this.wsUrNow = wsUr;
     const wsHasNew = wsArr.some(w => w.id !== curWsId && (wsNew[w.id] || wsUr[w.id]));
     // review fix 4: the badge counts every workspace, so say where the other unread cards are
-    const elseWs = wsArr.filter(w => w.id !== curWsId && wsUr[w.id]); const elseN = elseWs.reduce((n, w) => n + wsUr[w.id], 0);
-    const elseLine = elseN ? elseN + ' unread in ' + (elseWs.length === 1 ? elseWs[0].name : elseWs.length + ' other workspaces') : '';
+    // v2.90: count unsent drafts per workspace the same way the badge does, so badge = this Inbox + elseLine; tap opens that Inbox
+    const qc = window.__QM_COUNTS(all, c => (treeById[c.tree] || {}).ws); const wsDr = {}; Object.keys(qc.per).forEach(w => { if(qc.per[w].dr) wsDr[w] = qc.per[w].dr; }); this.wsDrNow = wsDr;
+    const elseWs = wsArr.filter(w => w.id !== curWsId && (wsUr[w.id] || wsDr[w.id])); const elseUr = elseWs.reduce((n, w) => n + (wsUr[w.id] || 0), 0), elseDr = elseWs.reduce((n, w) => n + (wsDr[w.id] || 0), 0);
+    const elseLine = elseWs.length ? [elseUr ? elseUr + ' unread' : '', elseDr ? elseDr + ' to send' : ''].filter(Boolean).join(' and ') + ' in ' + (elseWs.length === 1 ? elseWs[0].name : elseWs.length + ' other workspaces') : '';
+    const elseTop = elseWs.slice().sort((a, b) => ((wsUr[b.id] || 0) + (wsDr[b.id] || 0)) - ((wsUr[a.id] || 0) + (wsDr[a.id] || 0)))[0];
+    const goElse = () => { if(!elseTop) return; this.switchWs(elseTop.id); this.setState({ view: 'inbox' }); };
     // sidebar list: folders before trees, A–Z at every level, guide line per level
     const step = isPhone ? 19 : 24, off = isPhone ? 14 : 15;
     const guide = d => { const xs = []; for(let i = 0; i < d; i++) xs.push(off + i * step); return { indent: d * step + 'px', gImg: xs.length ? xs.map(() => 'linear-gradient(var(--line2),var(--line2))').join(',') : 'none', gPos: xs.length ? xs.map(x => x + 'px 0').join(',') : '0 0' }; };
@@ -1308,7 +1320,7 @@ class Component extends DCLogic {
     // Inbox count = new answers not yet seen + messages not yet sent, across all workspaces (round 2 §4)
     // v2.17 (round 2 §9): badge = unread answers + unsent messages; halo while any are unseen
     const unreadAll = answered.filter(isUnread).length;
-    const inboxN = unreadAll + needs.filter(n => n.hasDraft).length; this.inboxN = all.filter(c => c.status === 'answered' && isUnread(c)).length + all.filter(c => !c.done && !c.read).reduce((n, c) => n + c.drafts.filter(d => !d.sent).length, 0);
+    const inboxN = unreadAll + needs.filter(n => n.hasDraft).length; this.inboxN = qc.badge;
     const today = new Date(); today.setHours(0, 0, 0, 0); const cleared = wsAll.filter(c => c.done && c.doneAt >= today.getTime()).length; const openAll = wsAll.filter(c => !c.done).length; /* v2.45.1: same count as the tree rows (waiting cards are open too) */
     const lastT = treeById[S.lastTree] || null;
     const loading = S.status === 'loading' || (S.status === 'ok' && !S.loaded);
@@ -1316,7 +1328,7 @@ class Component extends DCLogic {
     const noTrees = !all.length && treesArr.length <= 1 && S.loaded && S.view === 'inbox';
     const urN = answered.filter(c => isNew(c) || isUnread(c)).length;
     const headline = loading ? 'Loading your questions…' : statusMsg ? CFG.title : (urN || needs.length) ? [urN ? urN + ' unread' : '', needs.length ? needs.length + ' need' + (needs.length === 1 ? 's' : '') + ' you' : ''].filter(Boolean).join(', ') : 'All caught up';
-    const inbox = { dateLabel: new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' }) + (wsArr.length > 1 ? ' · ' + curWsO.name : ''), headline, hasSubline: !!(urN || needs.length || statusMsg || elseLine), subline: statusMsg || [elseLine, autoList.length ? autoList.length + ' update' + (autoList.length > 1 ? 's' : '') + ' from the assistant' : ''].filter(Boolean).join(' · '), firstUse: noTrees && !statusMsg, newCount, hasNew: newCount > 0,
+    const inbox = { dateLabel: new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' }) + (wsArr.length > 1 ? ' · ' + curWsO.name : ''), headline, hasSubline: !!(urN || needs.length || statusMsg), subline: statusMsg || (autoList.length ? autoList.length + ' update' + (autoList.length > 1 ? 's' : '') + ' from the assistant' : ''), hasElse: !statusMsg && !!elseLine, elseLine, elseAria: elseTop ? 'Open the Inbox of ' + elseTop.name : '', onElse: goElse, firstUse: noTrees && !statusMsg, newCount, hasNew: newCount > 0,
       showMeter: !!all.length, clearedText: cleared + ' card' + (cleared === 1 ? '' : 's') + ' cleared today · ' + openAll + ' open', clearedPct: Math.round(100 * cleared / Math.max(1, cleared + openAll)) + '%', showReadAll: newCount > 1,
       pinned: wsAll.filter(c => c.pinned).map(c => ({ cid: c.id, q: qOf(c), onOpen: () => this.jump(c.id) })),
       needs: needs.slice(0, 5), needsCount: needs.length, hasNeeds: needs.length > 0,
